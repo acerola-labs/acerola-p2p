@@ -6,7 +6,10 @@ use futures::sink::SinkExt;
 pub use server::RpcServerHandler;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_stream::StreamExt;
-use tokio_util::codec::{FramedRead, FramedWrite, LengthDelimitedCodec};
+use tokio_util::{
+    bytes::Bytes,
+    codec::{FramedRead, FramedWrite, LengthDelimitedCodec},
+};
 
 use crate::{data::identity::device_info::DeviceInfo, infra::error::RpcError};
 
@@ -33,7 +36,7 @@ pub(crate) async fn read_device_info(recv: &mut Recv) -> Result<DeviceInfo, RpcE
 }
 
 pub(crate) async fn write_byte(send: &mut Writer, byte: u8) -> Result<(), RpcError> {
-    send.send(vec![byte].into()).await?;
+    send.send(Bytes::from(vec![byte])).await?;
     Ok(())
 }
 
@@ -41,7 +44,7 @@ pub(crate) async fn write_device_info(
     send: &mut Writer, device: &DeviceInfo,
 ) -> Result<(), RpcError> {
     let bytes = serde_json::to_vec(device)?;
-    send.send(bytes.into()).await?;
+    send.send(Bytes::from(bytes)).await?;
     Ok(())
 }
 
