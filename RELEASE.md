@@ -2,6 +2,11 @@
 
 Cada seção vira o texto da release do GitHub da versão, e sem ela a release não sai.
 
+## 1.1.2 · 24 dez 2026
+
+- **iroh 1.7 e irpc 1.0:** transporte, blobs e as demais dependências em dia, sem mudança na API nem no protocolo.
+- **Blobs:** quando o outro aparelho cai no meio da transferência, algumas falhas agora chegam como `PeerDisconnected`, e não mais como `StreamFailed`.
+
 ## 1.1.1 · 24 dez 2026
 
 - **Repositório próprio:** a biblioteca sai do acerola-reader e volta para o `acerola-labs/acerola-p2p`, agora

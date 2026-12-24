@@ -73,7 +73,7 @@ Adicione ao seu `Cargo.toml`:
 
 ```toml
 [dependencies]
-acerola-p2p = { git = "https://github.com/acerola-labs/acerola-p2p", tag = "v1.1.1" }
+acerola-p2p = { git = "https://github.com/acerola-labs/acerola-p2p", tag = "v1.1.2" }
 ```
 
 ---
@@ -183,7 +183,7 @@ Atrás da feature `iroh-blobs-adapter` (ativa `iroh` automaticamente), o `IrohTr
 
 ```toml
 [dependencies]
-acerola-p2p = { git = "https://github.com/acerola-labs/acerola-p2p", tag = "v1.1.1", features = ["iroh-blobs-adapter"] }
+acerola-p2p = { git = "https://github.com/acerola-labs/acerola-p2p", tag = "v1.1.2", features = ["iroh-blobs-adapter"] }
 ```
 
 ```rust
