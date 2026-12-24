@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit review settings. Reference: https://docs.coderabbit.ai/reference/configuration
+language: pt-BR
+tone_instructions: >-
+  Seja conciso e direto. Aponte o problema, o porquê e a correção em poucas linhas. Sem elogios,
+  sem resumir o óbvio e sem repetir o que o código já diz.
+
+reviews:
+  profile: chill
+  high_level_summary: true
+  poem: false
+  auto_review:
+    enabled: true
+    drafts: false
+    # Every PR targets develop; without this only PRs to main (releases) get reviewed.
+    base_branches:
+      - "^develop$"
+    ignore_usernames:
+      - "dependabot[bot]"
+  path_filters:
+    - "!**/target/**"
+    - "!**/Cargo.lock"
+  path_instructions:
+    - path: "p2p/**"
+      instructions: |
+        Biblioteca P2P em Rust (tokio, iroh, thiserror), dependência por tag git do Android e do desktop do acerola-reader.
+        - Erros: nada de unwrap/expect/panic fora de teste; erros tipados com thiserror e propagados com `?`,
+          sem engolir erro nem virar String cedo demais.
+        - Concorrência: lock (std ou tokio) segurado através de `.await`, tarefa com tokio::spawn sem
+          dono nem cancelamento, canal sem limite, bloqueio de I/O dentro de contexto async, risco de deadlock.
+        - Compatibilidade: mudança na API pública (src/api) quebra o Android (UniFFI) e o
+          desktop do acerola-reader: exige versão MAJOR.
+
+chat:
+  auto_reply: true

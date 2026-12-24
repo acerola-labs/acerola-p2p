@@ -1,0 +1,28 @@
+{
+	"project": "acerola-p2p",
+	"description": "Biblioteca P2P em Rust dos apps Acerola, compartilhada entre o Android e o desktop.",
+	"commit": {
+		"scopes": {
+			"p2p": "p2p/",
+			"repo": "scripts/, lefthook.yml e os arquivos de configuração da raiz",
+			"ci": ".github/",
+			"docs": "docs/ e os .md da raiz",
+			"claude": ".claude/ e CLAUDE.md",
+			"deps": "atualização de dependência"
+		}
+	},
+	"design": {
+		"scan": [],
+		"extensions": [
+			".svelte",
+			".ts",
+			".css",
+			".html"
+		],
+		"exempt": []
+	},
+	"i18n": {
+		"messages": [],
+		"baseLocale": "pt-br"
+	}
+}
