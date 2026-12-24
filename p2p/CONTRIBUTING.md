@@ -48,11 +48,11 @@ Se você encontrou um bug ou comportamento inesperado:
 Ideias para melhorar a performance, adicionar suporte a novos transports ou estender os protocolos internos são bem-vindas:
 1. Abra uma **Issue** do tipo *Feature Request*.
 2. Explique o caso de uso e a utilidade da funcionalidade proposta.
-3. Alinhe com o mapa de desenvolvimento (`../../TODO.md`, centralizado na raiz do monorepo) para garantir consonância com os objetivos do projeto.
+3. Alinhe com o mapa de desenvolvimento ([`TODO.md`](../TODO.md), na raiz) para garantir consonância com os objetivos do projeto.
 
 ### Enviando Pull Requests
 
-1. **Fork & Branch**: Crie um fork do repositório e crie sua branch a partir de `develop` (ex: `git checkout -b feature/minha-feature` ou `fix/corrigir-bug`).
+1. **Fork & Branch**: Crie um fork do repositório e uma worktree com a sua branch a partir de `develop` (ex.: `git worktree add ../acerola-p2p-my-feature -b feature/my-feature origin/develop`).
 2. **Manutenção da Qualidade**: Certifique-se de que todo o código passe nos testes (`cargo make test`), linters (`cargo make lint`) e formatação (`cargo make format`).
 3. **Escopo Pequeno e Focado**: Prefira PRs concisos e com escopo bem definido.
 4. **Descrição Detalhada**: Explique o que foi alterado e a motivação do PR.
@@ -78,8 +78,10 @@ Ideias para melhorar a performance, adicionar suporte a novos transports ou este
 
 ```bash
 # 1. Clone o repositório
-git clone https://github.com/acerola-labs/acerola-reader.git
-cd acerola-reader/lib/p2p
+git clone https://github.com/acerola-labs/acerola-p2p.git
+cd acerola-p2p
+node scripts/git/setup-git.mjs
+cd p2p
 
 # 2. Verifique a compilação do workspace
 cargo make check
@@ -132,18 +134,10 @@ O projeto utiliza `cargo-make` para gerenciar todas as rotinas de desenvolviment
 
 ### Convenção de Commits
 
-Utilizamos mensagens de commit estruturadas no padrão `[tag]: Descrição.`:
+Commit `[tipo](local): Mensagem`, em português, com a primeira letra maiúscula e sem ponto final. Os tipos e
+os locais estão no `.gitmessage` e no `acerola.config.json` da raiz, e o hook `commit-msg` confere.
 
-- `[feat]:` Adição de nova funcionalidade.
-- `[fixed]:` ou `[fix]:` Correção de bug.
-- `[docs]:` Alterações em documentação ou comentários.
-- `[refactor]:` Reformatação ou refatoração sem alterar funcionalidades.
-- `[test]:` Adição ou correção de testes.
-- `[chore]:` Tarefas de manutenção, formatação ou atualizações gerais.
-- `[ci]:` Alterações nos fluxos de integração contínua.
-- `[merge]:` Mensagens de merge entre branches.
-
-*Exemplo:* `[feat]: Adiciona suporte a persistência no TofuGuard.`
+*Exemplo:* `[feat](p2p): Adiciona suporte a persistência no TofuGuard`
 
 ---
 
