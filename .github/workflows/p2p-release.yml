@@ -1,0 +1,80 @@
+name: "Release/P2P"
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  # Republishes an existing tag: pick the tag in "Use workflow from".
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: p2p-release-${{ github.ref }}
+  cancel-in-progress: false
+
+# The tag IS the publication: GitHub Packages has no Cargo registry, so the apps depend on this
+# repository by git tag (acerola-p2p = { git = "...", tag = "vX.Y.Z" }, see README.md). This workflow
+# checks that the tag is on main and matches p2p/Cargo.toml, lints, tests, builds, and creates the
+# GitHub release with the notes of the version from RELEASE.md.
+# Only GitHub's own actions, pinned by SHA (acerola-labs refuses any other).
+jobs:
+  release:
+    name: Check, test and publish the release
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: p2p
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Full history: the next step checks that the tag is on main.
+          fetch-depth: 0
+
+      - name: Check the version tag
+        run: |
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            echo "::error::Release only runs from a version tag (vX.Y.Z), not from $GITHUB_REF_NAME."
+            exit 1
+          fi
+          git fetch origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Tag $GITHUB_REF_NAME is not on main. Tags come from the release flow."
+            exit 1
+          fi
+          cargo=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          if [ "v$cargo" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME differs from p2p/Cargo.toml version $cargo."
+            exit 1
+          fi
+
+      # Fails here, before the slow steps, when RELEASE.md has no section for the version.
+      - name: Read the release notes
+        run: node ../scripts/release/release-notes.mjs "${GITHUB_REF_NAME#v}" ../RELEASE.md > "$RUNNER_TEMP/notes.md"
+
+      - name: Setup Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+
+      - name: Install cargo-make and cargo-nextest
+        run: cargo install cargo-make cargo-nextest --locked
+
+      - name: Lint and test
+        run: cargo make --makefile makefile.toml ci
+
+      - name: Build
+        run: cargo make --makefile makefile.toml build-release
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --title "Versão $version" --notes-file "$RUNNER_TEMP/notes.md"
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "Versão $version" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
