@@ -10,7 +10,7 @@ A referência completa (arquitetura, builder, blobs, handlers e guards) está em
 
 ```toml
 [dependencies]
-acerola-p2p = { git = "https://github.com/acerola-labs/acerola-p2p", tag = "v1.1.1" }
+acerola-p2p = { git = "https://github.com/acerola-labs/acerola-p2p", tag = "v1.1.2" }
 ```
 
 Cada versão é uma tag `vX.Y.Z`, listada nas [releases](https://github.com/acerola-labs/acerola-p2p/releases).
