@@ -56,8 +56,8 @@ jobs:
 
       - name: Setup Rust
         run: |
-          rustup toolchain install stable --profile minimal --component clippy
-          rustup default stable
+          rustup toolchain install 1.100.1 --profile minimal --component clippy
+          rustup default 1.100.1
 
       - name: Install cargo-make and cargo-nextest
         run: cargo install cargo-make cargo-nextest --locked

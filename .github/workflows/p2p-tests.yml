@@ -37,8 +37,8 @@ jobs:
 
       - name: Setup Rust
         run: |
-          rustup toolchain install stable --profile minimal --component clippy
-          rustup default stable
+          rustup toolchain install 1.100.1 --profile minimal --component clippy
+          rustup default 1.100.1
 
       - name: Cache Cargo
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -80,8 +80,8 @@ jobs:
 
       - name: Setup Rust
         run: |
-          rustup toolchain install stable --profile minimal --component llvm-tools-preview
-          rustup default stable
+          rustup toolchain install 1.100.1 --profile minimal --component llvm-tools-preview
+          rustup default 1.100.1
 
       - name: Install cargo-llvm-cov
         run: cargo install cargo-llvm-cov --locked
@@ -113,8 +113,8 @@ jobs:
 
       - name: Setup Rust
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
 
       - name: Install cargo-mutants
         run: cargo install --locked cargo-mutants
