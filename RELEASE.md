@@ -2,6 +2,13 @@
 
 Cada seção vira o texto da release do GitHub da versão, e sem ela a release não sai.
 
+## 1.1.3 · 1 jan 2027
+
+- **Pedidos sem resposta:** quem inicia a conexão agora também escuta os pedidos que o outro aparelho faz por ela.
+  Antes, eles ficavam parados até estourar o tempo.
+- **Relay oficial:** o padrão passa a ser `relay.reader.acerola.app`. O endereço antigo, `relay.acerola.app`, leva ao
+  mesmo servidor.
+
 ## 1.1.2 · 24 dez 2026
 
 - **iroh 1.7 e irpc 1.0:** transporte, blobs e as demais dependências em dia, sem mudança na API nem no protocolo.
