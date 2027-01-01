@@ -15,6 +15,7 @@ use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::{mpsc, Mutex, RwLock},
 };
+use tokio_util::sync::{CancellationToken, DropGuard};
 
 use super::{
     blobs_bridge::BlobsIntegration,
@@ -36,6 +37,21 @@ use crate::{
 /// negociado uma única vez no handshake TLS/QUIC — dois protocolos distintos para o mesmo peer
 /// sempre habitam conexões QUIC diferentes, mesmo que simultâneas.
 type ConnectionKey = (PeerId, Vec<u8>);
+
+/// A pooled connection. `listener` is set only on connections we dialed: dropping the entry stops
+/// listening on it, so an invalidated connection still closes once its last stream ends.
+struct PooledConnection {
+    conn: Connection,
+    listener: Option<DropGuard>,
+}
+
+impl std::ops::Deref for PooledConnection {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        &self.conn
+    }
+}
 
 /// Interface concreta que gerencia o Endpoint UDP local e a configuração de chaves usando a suite Iroh.
 ///
@@ -68,7 +84,7 @@ pub struct IrohTransport {
     /// (`drive_incoming_connections`) precisam enxergar o valor novo, sem precisar reiniciar
     /// a task nem reconstruir o transporte inteiro.
     restrict_to_lan: Arc<AtomicBool>,
-    connections: Arc<RwLock<HashMap<ConnectionKey, Connection>>>,
+    connections: Arc<RwLock<HashMap<ConnectionKey, PooledConnection>>>,
     /// Um mutex por `(peer, alpn)` que ainda está sendo discado, usado para serializar a
     /// sequência `check cache → dial → insert cache` em `open_bi`. Sem isso, duas chamadas
     /// concorrentes para a mesma chave podem ver o cache vazio simultaneamente (o `.await` de
@@ -83,6 +99,9 @@ pub struct IrohTransport {
     /// de existirem: uma conexão reaproveitada pode receber várias streams ao longo da vida dela,
     /// não só uma, então algo precisa continuar escutando cada conexão depois do primeiro stream.
     incoming_rx: Mutex<mpsc::UnboundedReceiver<Box<dyn IncomingConnection>>>,
+    /// Feeds `incoming_rx` with the streams of the connections we dial. Weak on purpose: `accept`
+    /// only reports the shutdown once every strong sender is gone.
+    incoming_tx: mpsc::WeakUnboundedSender<Box<dyn IncomingConnection>>,
     /// Integração opcional com o adapter de blobs — "null object" quando a feature
     /// `iroh-blobs-adapter` está desligada, ver `blobs_bridge.rs`.
     blobs: BlobsIntegration,
@@ -98,10 +117,11 @@ impl IrohTransport {
         endpoint: Endpoint, blobs: BlobsIntegration, restrict_to_lan: bool,
         initial_relay_mode: RelayMode,
     ) -> Self {
-        let connections: Arc<RwLock<HashMap<ConnectionKey, Connection>>> =
+        let connections: Arc<RwLock<HashMap<ConnectionKey, PooledConnection>>> =
             Arc::new(RwLock::new(HashMap::new()));
         let restrict_to_lan = Arc::new(AtomicBool::new(restrict_to_lan));
         let (incoming_tx, incoming_rx) = mpsc::unbounded_channel();
+        let weak_incoming_tx = incoming_tx.downgrade();
 
         tokio::spawn(drive_incoming_connections(
             endpoint.clone(),
@@ -120,6 +140,7 @@ impl IrohTransport {
             connections,
             dial_locks: Mutex::new(HashMap::new()),
             incoming_rx: Mutex::new(incoming_rx),
+            incoming_tx: weak_incoming_tx,
             blobs,
             current_relay_urls: Mutex::new(current_relay_urls),
         }
@@ -130,7 +151,7 @@ impl IrohTransport {
     /// mesma `key` esperam no mutex por-chave e, ao adquiri-lo, primeiro reconferem o cache —
     /// a chamada que discou primeiro já pode ter inserido a conexão enquanto esta esperava.
     async fn dial_or_reuse(
-        &self, key: &ConnectionKey, addr: &EndpointAddr, alpn: &[u8], peer: &PeerId,
+        &self, key: &ConnectionKey, addr: &EndpointAddr, alpn: &[u8], peer: &PeerAddr,
     ) -> Result<Connection, ConnectionError> {
         let key_lock = {
             let mut locks = self.dial_locks.lock().await;
@@ -141,22 +162,44 @@ impl IrohTransport {
 
         let _dial_guard = key_lock.lock().await;
 
-        if let Some(conn) = self.connections.read().await.get(key).cloned() {
-            if conn.close_reason().is_none() {
-                return Ok(conn);
+        if let Some(pooled) = self.connections.read().await.get(key) {
+            if pooled.close_reason().is_none() {
+                return Ok(pooled.conn.clone());
             }
         }
 
         tracing::debug!(
-            peer = %peer.id,
+            peer = %peer.id.id,
             layer = "iroh_transport",
             alpn = ?String::from_utf8_lossy(alpn),
             "initiating outbound connection"
         );
 
         let conn = self.endpoint.connect(addr.clone(), alpn).await?;
-        self.connections.write().await.insert(key.clone(), conn.clone());
+        let listener = self.listen_on_dialed(&conn, peer, alpn);
+        self.connections
+            .write()
+            .await
+            .insert(key.clone(), PooledConnection { conn: conn.clone(), listener });
         Ok(conn)
+    }
+
+    /// Accepts the streams the peer opens on a connection we dialed. The peer pools it too and may
+    /// reuse it for its own requests, which would otherwise wait forever for an answer.
+    fn listen_on_dialed(
+        &self, conn: &Connection, peer: &PeerAddr, alpn: &[u8],
+    ) -> Option<DropGuard> {
+        let incoming_tx = self.incoming_tx.upgrade()?;
+        let stop = CancellationToken::new();
+        let streams = drive_incoming_streams(
+            conn.clone(),
+            to_peer_id(conn.remote_id()),
+            peer.clone(),
+            alpn.to_vec(),
+            incoming_tx,
+        );
+        tokio::spawn(stop.clone().run_until_cancelled_owned(streams));
+        Some(stop.drop_guard())
     }
 
     /// Trata a conversão sintática das Strings em NodeIds estritos nativos do iroh.
@@ -228,11 +271,11 @@ impl P2pTransport for IrohTransport {
         // segunda tentativa descarta a entrada e disca do zero.
         let mut retried = false;
         loop {
-            let cached = self.connections.read().await.get(&key).cloned();
+            let cached = self.connections.read().await.get(&key).map(|pooled| pooled.conn.clone());
 
             let conn = match cached {
                 Some(conn) if conn.close_reason().is_none() => conn,
-                _ => self.dial_or_reuse(&key, &addr, alpn, &peer.id).await?,
+                _ => self.dial_or_reuse(&key, &addr, alpn, peer).await?,
             };
 
             match conn.open_bi().await {
@@ -280,7 +323,8 @@ impl P2pTransport for IrohTransport {
             guard.remove(key);
         }
 
-        let conn = guard.iter().find(|(key, _)| key.0 == *peer).map(|(_, conn)| conn.clone())?;
+        let conn =
+            guard.iter().find(|(key, _)| key.0 == *peer).map(|(_, pooled)| pooled.conn.clone())?;
 
         let path_list = conn.paths();
 
@@ -389,7 +433,7 @@ fn to_peer_addr(node_id: EndpointId, addr: EndpointAddr) -> Result<PeerAddr, Con
 /// como antes, o `NetworkManager` nunca ficaria sabendo de uma segunda stream aberta pelo peer
 /// numa conexão já estabelecida.
 async fn drive_incoming_connections(
-    endpoint: Endpoint, connections: Arc<RwLock<HashMap<ConnectionKey, Connection>>>,
+    endpoint: Endpoint, connections: Arc<RwLock<HashMap<ConnectionKey, PooledConnection>>>,
     incoming_tx: mpsc::UnboundedSender<Box<dyn IncomingConnection>>, blobs: BlobsIntegration,
     restrict_to_lan: Arc<AtomicBool>,
 ) {
@@ -454,7 +498,15 @@ async fn drive_incoming_connections(
         // Guarda para reaproveitamento futuro: se depois discarmos (open_bi) para este mesmo
         // peer+ALPN, reaproveitamos esta conexão em vez de abrir uma nova — QUIC é full-duplex,
         // então não importa que tenha sido o peer quem iniciou.
-        connections.write().await.insert((peer.clone(), alpn.clone()), conn.clone());
+        let replaced = connections.write().await.insert(
+            (peer.clone(), alpn.clone()),
+            PooledConnection { conn: conn.clone(), listener: None },
+        );
+        // Both sides dialed at once: the peer may have pooled the connection we dialed, so keep
+        // listening on it.
+        if let Some(listener) = replaced.and_then(|pooled| pooled.listener) {
+            listener.disarm();
+        }
 
         tracing::debug!(
             peer = %remote_id,
@@ -1052,10 +1104,11 @@ mod tests {
             .map(|_| {
                 let transport_a = Arc::clone(&transport_a);
                 let addr = addr.clone();
+                let addr_b = addr_b.clone();
                 let key = key.clone();
                 tokio::spawn(async move {
                     transport_a
-                        .dial_or_reuse(&key, &addr, b"test/proto", &key.0)
+                        .dial_or_reuse(&key, &addr, b"test/proto", &addr_b)
                         .await
                         .unwrap()
                         .stable_id()
@@ -1175,6 +1228,69 @@ mod tests {
 
         transport_a.shutdown().await.unwrap();
         transport_b.shutdown().await.unwrap();
+    }
+
+    /// Regression: only the accepting side listened for streams, so a peer that reused the
+    /// connection we had dialed waited for an answer until its own timeout.
+    #[tokio::test]
+    async fn dialed_connection_receives_streams_opened_by_the_peer() {
+        let dialer = build_transport().await;
+        let peer = build_transport().await;
+        let dialer_addr = dialer.local_addr().unwrap();
+        let peer_addr = peer.local_addr().unwrap();
+
+        let (mut writer, _reader) = dialer.open_bi(b"test/proto", &peer_addr).await.unwrap();
+        writer.write_all(b"ping").await.unwrap();
+        writer.flush().await.unwrap();
+        peer.accept().await.unwrap();
+
+        let key = (dialer_addr.id.clone(), b"test/proto".to_vec());
+        let accepted_id = peer.connections.read().await.get(&key).map(|conn| conn.stable_id());
+        assert!(accepted_id.is_some(), "the accepted connection should be pooled");
+
+        let (mut writer, _reader) = peer.open_bi(b"test/proto", &dialer_addr).await.unwrap();
+        writer.write_all(b"pong").await.unwrap();
+        writer.flush().await.unwrap();
+        let reused_id = peer.connections.read().await.get(&key).map(|conn| conn.stable_id());
+        assert_eq!(accepted_id, reused_id, "the peer should reuse the connection, not dial");
+
+        let incoming = tokio::time::timeout(std::time::Duration::from_secs(5), dialer.accept())
+            .await
+            .expect("the dialing side never saw the stream opened by the peer")
+            .unwrap();
+        assert_eq!(incoming.peer().id, peer_addr.id.id);
+        let (_writer, mut reader) = incoming.accept_bi().await.unwrap();
+        let mut buf = [0u8; 4];
+        tokio::io::AsyncReadExt::read_exact(&mut reader, &mut buf).await.unwrap();
+        assert_eq!(&buf, b"pong");
+
+        dialer.shutdown().await.unwrap();
+        peer.shutdown().await.unwrap();
+    }
+
+    /// Listening on a dialed connection must not keep it open after it leaves the pool.
+    #[tokio::test]
+    async fn invalidated_dialed_connection_still_closes() {
+        let dialer = build_transport().await;
+        let peer = build_transport().await;
+        let peer_addr = peer.local_addr().unwrap();
+
+        let (mut writer, reader) = dialer.open_bi(b"test/proto", &peer_addr).await.unwrap();
+        writer.write_all(b"ping").await.unwrap();
+        writer.flush().await.unwrap();
+        peer.accept().await.unwrap();
+        let key = (dialer.local_id(), b"test/proto".to_vec());
+        let accepted = peer.connections.read().await.get(&key).unwrap().conn.clone();
+
+        drop((writer, reader));
+        P2pTransport::invalidate(&dialer, &peer_addr.id, b"test/proto").await;
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), accepted.closed())
+            .await
+            .expect("the invalidated connection was kept open");
+
+        dialer.shutdown().await.unwrap();
+        peer.shutdown().await.unwrap();
     }
 
     /// `network_change` só repassa para `Endpoint::network_change()` — no Android é essa a única
